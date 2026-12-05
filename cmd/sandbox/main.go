@@ -468,8 +468,10 @@ func printFinalReport(cfg simConfig, w *sandbox.World, sched *sandbox.Scheduler)
 		sandbox.ItemCrystal: "crystal", sandbox.ItemShield: "shield", sandbox.ItemCompass: "compass",
 	}
 	fmt.Fprintf(os.Stderr, "item_distribution:")
-	for item, count := range itemCounts {
-		fmt.Fprintf(os.Stderr, " %s=%d", itemNames[item], count)
+	for item := 0; item < 256; item++ { // fixed order, not map order
+		if count := itemCounts[byte(item)]; count > 0 {
+			fmt.Fprintf(os.Stderr, " %s=%d", itemNames[byte(item)], count)
+		}
 	}
 	fmt.Fprintln(os.Stderr)
 
@@ -1074,9 +1076,13 @@ func findClusters(npcs []*sandbox.NPC, maxDist int) [][]*sandbox.NPC {
 		groups[r] = append(groups[r], n)
 	}
 
+	// Emit groups in order of their first member, not in map order,
+	// so the report is the same on every run of the same seed.
 	result := make([][]*sandbox.NPC, 0, len(groups))
-	for _, g := range groups {
-		result = append(result, g)
+	for i := range npcs {
+		if find(i) == i {
+			result = append(result, groups[i])
+		}
 	}
 	return result
 }

@@ -1429,14 +1429,15 @@ init_npcs:
     LDIR
 .in_skip_copy:
 
+    ; Place NPC on occupancy grid (clobbers HL, DE)
+    CALL set_npc_occ
+
     ; Compute next genome slot (128 bytes per NPC)
+    ; Must come AFTER set_npc_occ: HL carries the slot into the next iteration
     LD L, (IX+12)
     LD H, (IX+13)
     LD DE, GENOME_MAX          ; 128
     ADD HL, DE                 ; HL = next genome slot
-
-    ; Place NPC on occupancy grid
-    CALL set_npc_occ
 
     ; Advance NPC table
     LD DE, NPC_SIZE
@@ -1653,9 +1654,6 @@ dump_top_genomes:
     LD B, MAX_NPCS
 .dtg_loop:
     PUSH BC
-    LD A, B
-    ADD A, '0'                 ; debug: NPC counter (stderr)
-    OUT ($25), A
     LD A, (IX+0)               ; NPC ID
     OR A
     JP Z, .dtg_skip
@@ -1699,15 +1697,11 @@ dump_top_genomes:
     OUT ($23), A
 
 .dtg_skip:
-    LD A, '.'                  ; debug: iteration done (stderr)
-    OUT ($25), A
     LD DE, NPC_SIZE
     ADD IX, DE
     POP BC
     DEC B
     JP NZ, .dtg_loop
-    LD A, 10                   ; debug: dump complete (stderr)
-    OUT ($25), A
     RET
 
 str_genome_hdr: DB "--- Genomes ---", 10, 0

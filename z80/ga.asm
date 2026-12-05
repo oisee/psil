@@ -414,12 +414,7 @@ mutate:
     DEC HL                     ; HL = scratch + len - 1 (source)
     LD A, (ga_child_len)
     SUB C
-    LD B, 0
-    PUSH AF
-    POP BC                     ; BC = count... actually let's be more careful
-    LD A, (ga_child_len)
-    SUB C
-    LD B, A                    ; B = bytes to shift
+    LD B, A                    ; B = bytes to shift (C = insert position, must survive)
 .mi_shift:
     LD A, (HL)
     LD (DE), A
