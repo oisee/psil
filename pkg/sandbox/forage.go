@@ -215,6 +215,8 @@ type Forager struct {
 	// counters (never reset; the lap record takes differences)
 	Ate, Steps, Decisions, Switches, Overrides, Ticks, RichTicks int
 
+	Thr threatMem // what it knows of the recurring event (see threat.go)
+
 	ateNow bool
 	tick   int // the tick it last acted in (a genome can act several times per tick; a forager acts once)
 }
@@ -351,6 +353,12 @@ func (s *Scheduler) forage(npc *NPC, move, action int) (int, int) {
 				f.Switches++
 				f.Target = next
 			}
+		}
+	}
+
+	if s.Threat != nil {
+		if mv, ok := s.threatMove(npc, here); ok {
+			return mv, ActionIdle
 		}
 	}
 

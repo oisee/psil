@@ -36,6 +36,7 @@ type Scheduler struct {
 	Wit   *Witness // optional observer: memory, witnesses, chronicle (nil = off)
 	Loop  *Loop    // optional time loop (nil = off); here it only records actions
 	Temper *Temper // optional temperaments (nil = off): habit traces and reflexes of persons with a Habit
+	Threat *Threat       // optional recurring event (nil = off), see threat.go
 	Forage *ForageConfig // optional foragers (nil = off): controllers of persons with a Forager, see forage.go
 }
 
@@ -122,6 +123,9 @@ func (s *Scheduler) Tick() {
 			baseTile := byte(TileEmpty)
 			if w.TileAt(npc.X, npc.Y).Type() == TileForge {
 				baseTile = TileForge
+			}
+			if w.TileAt(npc.X, npc.Y).Type() == TileNest { // a nest outlives who dies on it; its item is lost
+				baseTile, npc.Item = TileNest, ItemNone
 			}
 			// Drop held item as a tile (only standard items get dropped)
 			s.Wit.death(npc, npc.Item >= ItemTool && npc.Item <= ItemTreasure && baseTile != TileForge)

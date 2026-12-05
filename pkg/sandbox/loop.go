@@ -66,6 +66,7 @@ type LoopConfig struct {
 	Patch int
 
 	Forage *ForageConfig // foragers for everybody (nil = off, see forage.go); needs World.Yield
+	Threat *ThreatConfig // a recurring event (nil = off, see threat.go); needs Forage
 }
 
 // stamp updates the lap stamps of entry e for a new occurrence f.
@@ -159,6 +160,7 @@ type LapRecord struct {
 	Tempers map[string]*TemperLap `json:"tempers,omitempty"` // by temperament (only with LoopConfig.Temper)
 	Patch   *int                  `json:"patch,omitempty"`   // quarter the food fell in (only with LoopConfig.Patch)
 	Forage  *ForageLap            `json:"forage,omitempty"`  // foragers (only with LoopConfig.Forage)
+	Threat  *ThreatLap            `json:"threat,omitempty"`  // the recurring event (only with LoopConfig.Threat)
 }
 
 // Loop drives a time loop over a Scheduler. Call AfterTick after every Tick.
@@ -243,6 +245,10 @@ func NewLoop(s *Scheduler, ga *GA, cfg LoopConfig) *Loop {
 		case k < nR+nD+nB:
 			lp.Caste[i] = CasteBoth
 		}
+	}
+
+	if cfg.Threat != nil {
+		lp.initThreat(*cfg.Threat) // before the snapshot: the nest is part of the world that is restored
 	}
 
 	// the world RNG cannot be copied, so it is reseeded here and again at
@@ -377,6 +383,9 @@ func (lp *Loop) AfterTick() *LapRecord {
 		}
 		lp.seq[i] = mix(lp.seq[i], h)
 	}
+	if t := lp.s.Threat; t != nil && lp.tick == t.Cfg.Phase {
+		lp.strike()
+	}
 	lp.tick++
 	if lp.tick < lp.Cfg.L {
 		return nil
@@ -456,6 +465,9 @@ func (lp *Loop) endLap() *LapRecord {
 	}
 	if lp.s.Forage != nil {
 		lp.recordForage(&rec)
+	}
+	if lp.s.Threat != nil {
+		lp.recordThreat(&rec)
 	}
 	if lp.Cfg.Patch != 0 {
 		q := 0
@@ -540,6 +552,9 @@ func (lp *Loop) restore() {
 	w.FoodRate, w.NextID = lp.foodRate, lp.nextID
 	w.Tick = lp.t0
 	w.Rng.Seed(lp.rngSeed)
+	if t := lp.s.Threat; t != nil {
+		t.HP = t.hp0
+	}
 	lp.s.vm.Memory, lp.s.vm.Locals = lp.vmMem, lp.vmLocals
 	copy(lp.s.vm.Stack, lp.vmStack)
 	copy(lp.s.vm.CallStack, lp.vmCalls)

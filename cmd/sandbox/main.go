@@ -229,6 +229,7 @@ type simConfig struct {
 	yield                                    *sandbox.Yield
 	foodSight, foodTTL                       int
 	forage                                   *sandbox.ForageConfig
+	threat                                   *sandbox.ThreatConfig
 }
 
 type simResult struct {
@@ -731,7 +732,7 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 			lp = sandbox.NewLoop(sched, ga, sandbox.LoopConfig{
 				L: cfg.loop, Remember: cfg.loopRemember, Develop: cfg.loopDevelop, Both: cfg.loopBoth,
 				NoReset: cfg.loopNoReset, Window: cfg.loopWindow, DejaVu: cfg.loopDejaVu, Seed: cfg.seed,
-				Temper: cfg.temper, Patch: cfg.foodPatch, Forage: cfg.forage,
+				Temper: cfg.temper, Patch: cfg.foodPatch, Forage: cfg.forage, Threat: cfg.threat,
 			})
 		}
 
@@ -967,6 +968,14 @@ func main() {
 	forageHome := flag.Int("forage-home", 4, "with --forage home: distance from home beyond which the person is pulled back")
 	forageForget := flag.Float64("forage-forget", 1.0/300, "with --forage: per tick, estimates of patches the person is not in return to the prior at this rate")
 	forageAmnesia := flag.Bool("forage-amnesia", false, "with --forage: control, estimates are wiped at the end of every period")
+	threat := flag.Int("threat", 0, "with --forage: a nest in the first rich patch strikes everybody in that patch at this tick of every period (0 = off)")
+	threatPlan := flag.String("threat-plan", "ignore", "with --threat: what persons that know of the event do: ignore, dodge, fix, diag, flipped")
+	threatDamage := flag.Int("threat-damage", 50, "with --threat: health lost by a person that is struck")
+	threatWork := flag.Int("threat-work", 400, "with --threat: person-ticks of work that remove the nest")
+	threatLead := flag.Int("threat-lead", 12, "with --threat: ticks before the event at which persons that expect it leave the patch")
+	threatAmnesia := flag.Bool("threat-amnesia", false, "with --threat: control, what persons know of the event is wiped at the end of every period")
+	threatScramble := flag.Bool("threat-scramble", false, "with --threat: control, the event is remembered at another phase and in another patch")
+	threatNoNest := flag.Bool("threat-no-nest", false, "with --threat: control, no nest, so no event")
 	flag.Parse()
 
 	var yield *sandbox.Yield
@@ -983,6 +992,16 @@ func main() {
 		c := sandbox.DefaultForageConfig()
 		c.Kind, c.Hop, c.Jitter, c.HomeRadius, c.Forget, c.Amnesia = kind, *forageHop, *forageJitter, *forageHome, *forageForget, *forageAmnesia
 		forageCfg = &c
+	}
+	var threatCfg *sandbox.ThreatConfig
+	if *threat > 0 {
+		plan, err := sandbox.ParsePlan(*threatPlan)
+		if err != nil || forageCfg == nil {
+			fmt.Fprintf(os.Stderr, "--threat: %v (needs --forage)\n", err)
+			os.Exit(1)
+		}
+		threatCfg = &sandbox.ThreatConfig{Phase: *threat, Damage: *threatDamage, Work: *threatWork, Lead: *threatLead, Plan: plan,
+			Amnesia: *threatAmnesia, Scramble: *threatScramble, NoNest: *threatNoNest}
 	}
 
 	var temper *sandbox.TemperConfig
@@ -1059,6 +1078,7 @@ func main() {
 		foodSight:       *foodSight,
 		foodTTL:         *foodTTL,
 		forage:          forageCfg,
+		threat:          threatCfg,
 	}
 
 	if *ab {
