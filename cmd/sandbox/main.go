@@ -224,6 +224,8 @@ type simConfig struct {
 	loop, loopStart, loopWindow              int
 	loopRemember, loopDevelop, loopBoth      float64
 	loopNoReset, loopDejaVu                  bool
+	temper                                   *sandbox.TemperConfig
+	foodPatch                                int
 }
 
 type simResult struct {
@@ -725,6 +727,7 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 			lp = sandbox.NewLoop(sched, ga, sandbox.LoopConfig{
 				L: cfg.loop, Remember: cfg.loopRemember, Develop: cfg.loopDevelop, Both: cfg.loopBoth,
 				NoReset: cfg.loopNoReset, Window: cfg.loopWindow, DejaVu: cfg.loopDejaVu, Seed: cfg.seed,
+				Temper: cfg.temper, Patch: cfg.foodPatch,
 			})
 		}
 
@@ -935,7 +938,32 @@ func main() {
 	loopNoReset := flag.Bool("loop-noreset", false, "with --loop: control run, same bookkeeping every N ticks but the world is never restored")
 	loopWindow := flag.Int("loop-window", 2, "with --loop: phase tolerance (ticks) of the loop detectors")
 	loopDejaVu := flag.Bool("loop-dejavu", false, "with --loop: sensor 17 reads in how many laps the event just seen was already seen")
+	temperMix := flag.String("temper-mix", "", "with --loop: temperaments of the persons that remember, e.g. plain:0.25,keeper:0.25,seeker:0.25,both:0.25 (empty = off); alone it only keeps habit traces and records")
+	temperReflex := flag.Bool("temper-reflex", false, "with --temper-mix: the drives override the chosen move (keep: back to the habitual cell; seek: toward the least-visited region)")
+	temperReward := flag.Bool("temper-reward", false, "with --temper-mix: sensors 31 (surprise) and 32 (familiarity), and a drive term in the fitness the developers' GA sees")
+	temperLow := flag.Int("temper-low", 50, "with --temper-mix: strength of a low drive, percent")
+	temperHigh := flag.Int("temper-high", 100, "with --temper-mix: strength of a high drive, percent")
+	temperThreshold := flag.Int("temper-threshold", 40, "with --temper-mix: a reflex fires when drive% * signal / 100 exceeds this")
+	temperRelease := flag.Int("temper-release", -1, "with --temper-mix: a reflex in force lasts while drive% * signal / 100 exceeds this (-1 = half the threshold)")
+	temperNear := flag.Int("temper-near", 0, "with --temper-mix: a bin that begins within this many cells of the habitual cell still counts as familiar")
+	temperPlace := flag.Bool("temper-place", false, "with --temper-mix: familiarity is that of the place (ticks recently spent in the current region of an 8x8 map), not of the habit trace")
+	temperWeight := flag.Int("temper-weight", 300, "with --temper-reward: fitness lost per lap at full drive and full mean signal")
+	foodPatch := flag.Int("food-patch", 0, "with --loop: new food falls in one quarter of the map, which changes every K laps (-1 = one quarter that stays, 0 = off)")
 	flag.Parse()
+
+	var temper *sandbox.TemperConfig
+	if *temperMix != "" {
+		mix, err := sandbox.ParseTemperMix(*temperMix)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if *temperRelease < 0 {
+			*temperRelease = *temperThreshold / 2
+		}
+		temper = &sandbox.TemperConfig{Mix: mix, Reflex: *temperReflex, Reward: *temperReward,
+			Low: *temperLow, High: *temperHigh, Threshold: *temperThreshold, Release: *temperRelease, Weight: *temperWeight, Near: *temperNear, Place: *temperPlace}
+	}
 
 	var mode sandbox.CrossoverMode
 	switch strings.ToLower(*crossover) {
@@ -991,6 +1019,8 @@ func main() {
 		loopBoth:        *loopBoth,
 		loopNoReset:     *loopNoReset,
 		loopDejaVu:      *loopDejaVu,
+		temper:          temper,
+		foodPatch:       *foodPatch,
 	}
 
 	if *ab {

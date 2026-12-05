@@ -376,6 +376,9 @@ func (wt *Witness) observe(f Fact, x, y int) []uint16 {
 			npc.Mem = &Memory{}
 		}
 		npc.Mem.Remember(f)
+		if npc.Habit != nil {
+			npc.Habit.saw(f.Kind)
+		}
 		if wt.DejaVu {
 			if laps := npc.Mem.lapsOf(f); laps >= 2 {
 				npc.DejaVu = laps

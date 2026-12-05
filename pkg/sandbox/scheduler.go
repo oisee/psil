@@ -35,6 +35,7 @@ type Scheduler struct {
 	Theft bool     // enable ActionSteal / act.steal
 	Wit   *Witness // optional observer: memory, witnesses, chronicle (nil = off)
 	Loop  *Loop    // optional time loop (nil = off); here it only records actions
+	Temper *Temper // optional temperaments (nil = off): habit traces and reflexes of persons with a Habit
 }
 
 // NewScheduler creates a scheduler for the given world.
@@ -59,6 +60,9 @@ func (s *Scheduler) Tick() {
 		}
 
 		// 1. Sense: fill Ring0
+		if npc.Habit != nil && s.Temper != nil {
+			s.Temper.observe(s, npc)
+		}
 		s.sense(npc)
 
 		// 2. Think: run genome
@@ -263,6 +267,15 @@ func (s *Scheduler) sense(npc *NPC) {
 		effectiveGas = 500
 	}
 	vm.MemWrite(Ring0MyGas, int16(effectiveGas))
+
+	if s.Temper != nil && s.Temper.Cfg.Reward {
+		surprise, familiar := 0, 0
+		if npc.Habit != nil {
+			surprise, familiar = npc.Habit.Surprise, npc.Habit.Familiarity
+		}
+		vm.MemWrite(Ring0Surprise, int16(surprise))
+		vm.MemWrite(Ring0Familiar, int16(familiar))
+	}
 }
 
 // think runs the NPC's genome on the VM.
@@ -336,6 +349,11 @@ func (s *Scheduler) act(npc *NPC) {
 			moveDir = int(npc.Rand()%4) + 1 // random direction 1-4
 			action = int(npc.Rand() % 3)     // random action 0-2 (idle/eat/attack)
 		}
+	}
+
+	if npc.Habit != nil && s.Temper != nil {
+		moveDir = s.Temper.reflex(w, npc, moveDir)
+		npc.Habit.did(action)
 	}
 
 	s.Loop.acted(npc, moveDir, action, vm.MemRead(64+Ring1Target))

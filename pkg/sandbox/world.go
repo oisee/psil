@@ -70,6 +70,10 @@ type World struct {
 	// Biome system (WFC-generated)
 	BiomeGrid []byte // parallel to Grid, BiomeClearing..BiomeBridge per cell
 	Biomes    bool   // true if WFC biomes are active
+
+	// Food patch (see SetFoodPatch): PatchSide > 0 confines new food to the
+	// square of that side whose corner is (PatchX, PatchY).
+	PatchSide, PatchX, PatchY int
 }
 
 // NewWorld creates a Size×Size world.
@@ -405,6 +409,9 @@ func (w *World) RespawnFood() {
 		for tries := 0; tries < 50; tries++ {
 			x := w.Rng.Intn(w.Size)
 			y := w.Rng.Intn(w.Size)
+			if w.PatchSide > 0 { // same draws, squeezed into the patch
+				x, y = w.PatchX+x*w.PatchSide/w.Size, w.PatchY+y*w.PatchSide/w.Size
+			}
 			if w.TileAt(x, y).Type() != TileEmpty || w.OccAt(x, y) != 0 {
 				continue
 			}

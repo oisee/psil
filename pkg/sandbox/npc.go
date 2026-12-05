@@ -144,6 +144,7 @@ type NPC struct {
 	Mem        *Memory // fact memory (nil unless a Witness is attached)
 	ItemTag    uint32  // chronicle identity of the held item (0 = untracked)
 	DejaVu     int     // see Witness.DejaVu (0 unless that is on)
+	Habit      *Habit  // habit trace and drives (nil unless temperaments are on, see temper.go)
 }
 
 // Alive returns true if NPC is still alive.

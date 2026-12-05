@@ -59,6 +59,11 @@ type LoopConfig struct {
 	Window   int     // phase tolerance (ticks) of the detectors
 	DejaVu   bool    // fill the Ring0NearTrust sensor from memory (see Witness.DejaVu)
 	Seed     int64   // seeds caste assignment and the developers' GA
+
+	Temper *TemperConfig // temperaments for the persons that remember (nil = off, see temper.go)
+	// Patch: 0 = food falls anywhere. K > 0: new food falls in one quarter of
+	// the map, which changes every K laps. K < 0: in one quarter that stays.
+	Patch int
 }
 
 // stamp updates the lap stamps of entry e for a new occurrence f.
@@ -142,13 +147,15 @@ type CasteLap struct {
 
 // LapRecord is the chronicle line written at the end of every lap.
 type LapRecord struct {
-	T      string               `json:"t"` // "lap"
-	Lap    int                  `json:"lap"`
-	Time   int                  `json:"time"` // ticks lived so far (never rewinds)
-	L      int                  `json:"l"`
-	Reset  bool                 `json:"reset"`
-	Digest string               `json:"digest"` // all persons' end states and action sequences
-	Castes map[string]*CasteLap `json:"castes"`
+	T       string                `json:"t"` // "lap"
+	Lap     int                   `json:"lap"`
+	Time    int                   `json:"time"` // ticks lived so far (never rewinds)
+	L       int                   `json:"l"`
+	Reset   bool                  `json:"reset"`
+	Digest  string                `json:"digest"` // all persons' end states and action sequences
+	Castes  map[string]*CasteLap  `json:"castes"`
+	Tempers map[string]*TemperLap `json:"tempers,omitempty"` // by temperament (only with LoopConfig.Temper)
+	Patch   *int                  `json:"patch,omitempty"`   // quarter the food fell in (only with LoopConfig.Patch)
 }
 
 // Loop drives a time loop over a Scheduler. Call AfterTick after every Tick.
@@ -194,6 +201,8 @@ type Loop struct {
 	phase     []bool     // per person: NoticesPhase has fired
 	acts      [numCastes][]int
 	dejaVu    [numCastes]int
+
+	tm *loopTemper // temperaments (nil = off)
 }
 
 // NewLoop snapshots the world as it is now and starts lap 1. The scheduler
@@ -252,6 +261,12 @@ func NewLoop(s *Scheduler, ga *GA, cfg LoopConfig) *Loop {
 	lp.ref = make([][]uint64, n)
 	lp.firstDiff, lp.base = make([]int, n), make([]int, n)
 	lp.plain, lp.phase = make([]bool, n), make([]bool, n)
+	if cfg.Temper != nil {
+		lp.initTemper(*cfg.Temper)
+	}
+	if cfg.Patch != 0 {
+		w.SetFoodPatch(0)
+	}
 	for i, p := range lp.People {
 		if p.Mem == nil {
 			p.Mem = &Memory{}
@@ -270,14 +285,15 @@ func NewLoop(s *Scheduler, ga *GA, cfg LoopConfig) *Loop {
 	s.Loop = lp
 	s.Wit.DejaVu = cfg.DejaVu
 	lp.emit(struct {
-		T      string   `json:"t"`
-		Tick   int      `json:"tick"`
-		L      int      `json:"l"`
-		Reset  bool     `json:"reset"`
-		Window int      `json:"window"`
-		Castes []string `json:"castes"` // per person, in order of the person lines
-		IDs    []uint16 `json:"ids"`
-	}{"loop", lp.t0, cfg.L, !cfg.NoReset, cfg.Window, lp.casteList(), lp.idList()})
+		T       string   `json:"t"`
+		Tick    int      `json:"tick"`
+		L       int      `json:"l"`
+		Reset   bool     `json:"reset"`
+		Window  int      `json:"window"`
+		Castes  []string `json:"castes"` // per person, in order of the person lines
+		IDs     []uint16 `json:"ids"`
+		Tempers []string `json:"tempers,omitempty"` // per person (only with temperaments)
+	}{"loop", lp.t0, cfg.L, !cfg.NoReset, cfg.Window, lp.casteList(), lp.idList(), lp.temperList()})
 	return lp
 }
 
@@ -339,6 +355,9 @@ func (lp *Loop) AfterTick() *LapRecord {
 	for i := range lp.People {
 		h := lp.cur[i]
 		lp.cur[i] = 0
+		if lp.tm != nil {
+			lp.tm.afterTick(lp, i, h)
+		}
 		if lp.Lap == 0 {
 			lp.ref[i] = append(lp.ref[i], h)
 		} else if lp.firstDiff[i] < 0 && h != lp.ref[i][lp.tick] {
@@ -420,6 +439,17 @@ func (lp *Loop) endLap() *LapRecord {
 	}
 	digest.Write([]byte(fmt.Sprint(w.Grid)))
 	rec.Digest = fmt.Sprintf("%016x", digest.Sum64())
+	if lp.tm != nil {
+		lp.tm.record(lp, &rec, gain)
+	}
+	if lp.Cfg.Patch != 0 {
+		q := 0
+		if lp.Cfg.Patch > 0 {
+			q = lp.Lap / lp.Cfg.Patch % 4
+			w.SetFoodPatch((lp.Lap + 1) / lp.Cfg.Patch % 4) // for the next lap
+		}
+		rec.Patch = &q
+	}
 
 	lp.develop(gain, rec.Castes)
 	if lp.Cfg.NoReset {
@@ -439,6 +469,9 @@ func (lp *Loop) endLap() *LapRecord {
 		lp.acts[c] = make([]int, ActionSteal+1)
 		lp.dejaVu[c] = 0
 	}
+	if lp.tm != nil {
+		lp.tm.newLap(lp)
+	}
 	lp.Records = append(lp.Records, rec)
 	lp.emit(rec)
 	return &lp.Records[len(lp.Records)-1]
@@ -455,6 +488,9 @@ func (lp *Loop) develop(gain []int, castes map[string]*CasteLap) {
 			devs = append(devs, p)
 			fitness[p], swaps[p] = p.Fitness, p.BrainSwaps
 			p.Fitness = gain[i]
+			if lp.tm != nil {
+				p.Fitness += lp.tm.drive(p, lp.tm.base[i])
+			}
 		}
 	}
 	lp.ga.Evolve(devs)
