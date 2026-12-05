@@ -170,7 +170,10 @@ type Loop struct {
 	foodRate    float64
 	nextID      uint16
 	rngSeed     int64
-	vmMem       [512]byte
+	vmMem       [512]byte // the VM is shared by all brains and never cleared:
+	vmLocals    [16]int16 // what one brain stores, the next can read
+	vmStack     []byte
+	vmCalls     []int
 	saved       []NPC
 	savedMem    []Memory
 	index       map[uint16]int
@@ -234,7 +237,9 @@ func NewLoop(s *Scheduler, ga *GA, cfg LoopConfig) *Loop {
 	}
 	lp.foodCount, lp.itemCount, lp.foodSpawned = w.foodCount, w.itemCount, w.FoodSpawned
 	lp.foodRate, lp.nextID = w.FoodRate, w.NextID
-	lp.vmMem = s.vm.Memory
+	lp.vmMem, lp.vmLocals = s.vm.Memory, s.vm.Locals
+	lp.vmStack = append([]byte(nil), s.vm.Stack...)
+	lp.vmCalls = append([]int(nil), s.vm.CallStack...)
 
 	lp.saved = make([]NPC, n)
 	lp.savedMem = make([]Memory, n)
@@ -258,7 +263,6 @@ func NewLoop(s *Scheduler, ga *GA, cfg LoopConfig) *Loop {
 		lp.acts[c] = make([]int, ActionSteal+1)
 	}
 	s.Loop = lp
-	s.Wit.Quiet = true
 	s.Wit.DejaVu = cfg.DejaVu
 	lp.emit(struct {
 		T      string   `json:"t"`
@@ -466,10 +470,9 @@ func (lp *Loop) restore() {
 	w.FoodRate, w.NextID = lp.foodRate, lp.nextID
 	w.Tick = lp.t0
 	w.Rng.Seed(lp.rngSeed)
-	lp.s.vm.Memory = lp.vmMem
-	for k := range lp.s.tradeIntents {
-		delete(lp.s.tradeIntents, k)
-	}
+	lp.s.vm.Memory, lp.s.vm.Locals = lp.vmMem, lp.vmLocals
+	copy(lp.s.vm.Stack, lp.vmStack)
+	copy(lp.s.vm.CallStack, lp.vmCalls)
 
 	w.NPCs = w.NPCs[:0]
 	for k := range w.npcByID {
@@ -488,16 +491,13 @@ func (lp *Loop) restore() {
 		}
 		w.NPCs = append(w.NPCs, p)
 		w.npcByID[p.ID] = p
-		if rec := wt.persons[p.ID]; rec != nil {
-			rec.died = -1
-		}
 	}
 	wt.Shift += lp.Cfg.L
 }
 
 // revive gives the dead a fresh body (control runs only).
 func (lp *Loop) revive() {
-	w, wt := lp.s.World, lp.s.Wit
+	w := lp.s.World
 	for _, p := range lp.People {
 		if w.npcByID[p.ID] == p {
 			continue
@@ -506,8 +506,5 @@ func (lp *Loop) revive() {
 		p.Item, p.ItemTag, p.Mods, p.Stress = ItemNone, 0, [4]Modifier{}, 0
 		p.CraftCount, p.Taught, p.TeachCount = 0, 0, 0
 		w.Spawn(p)
-		if rec := wt.persons[p.ID]; rec != nil {
-			rec.died = -1
-		}
 	}
 }
