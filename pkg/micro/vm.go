@@ -33,6 +33,9 @@ type VM struct {
 	Gas    int
 	MaxGas int
 
+	// StealOp enables the act.steal opcode (0x9C); off = reserved no-op
+	StealOp bool
+
 	// Call stack for quotation execution
 	CallStack []int
 	CallSP    int
@@ -801,6 +804,15 @@ func (vm *VM) exec2Byte(op, arg byte) error {
 
 	case OpActCraft:
 		vm.MemWrite(64+1, 5) // Ring1Action = ActionCraft
+		vm.Yielded = true
+		return nil
+
+	case OpActSteal:
+		if !vm.StealOp {
+			break // reserved opcode: plain 2-byte no-op, as before
+		}
+		vm.MemWrite(64+1, 10) // Ring1Action = ActionSteal
+		vm.MemWrite(64+2, vm.MemRead(12)) // Ring1Target = Ring0NearID
 		vm.Yielded = true
 		return nil
 	}

@@ -170,8 +170,9 @@ const (
 	OpActShare     = 0x99 // [0] share energy with nearest adjacent NPC
 	OpActTrade     = 0x9A // [0] trade with nearest adjacent NPC
 	OpActCraft     = 0x9B // [0] craft held item
+	OpActSteal     = 0x9C // [0] steal from nearest adjacent NPC (no-op unless VM.StealOp is set)
 
-	// 0x9C-0xBF reserved
+	// 0x9D-0xBF reserved
 )
 
 // Is2ByteOp returns true if opcode is a 2-byte operation
@@ -257,6 +258,7 @@ func OpName(op byte) string {
 			OpActMove: "act.move", OpActAttack: "act.attack", OpActHeal: "act.heal",
 			OpActEat: "act.eat", OpActHarvest: "act.harvest", OpActTerraform: "act.terra",
 			OpActShare: "act.share", OpActTrade: "act.trade", OpActCraft: "act.craft",
+			OpActSteal: "act.steal",
 		}
 		if n, ok := names[op]; ok {
 			return n

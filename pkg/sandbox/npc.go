@@ -69,6 +69,7 @@ const (
 	ActionHeal      = 7
 	ActionHarvest   = 8
 	ActionTerraform = 9
+	ActionSteal     = 10 // only when Scheduler.Theft is set
 )
 
 // Item types
@@ -136,6 +137,12 @@ type NPC struct {
 	Taught     int          // times this NPC's genome was externally modified
 	TeachCount int          // times this NPC successfully taught others
 	LastDir    byte         // last move direction (for tile-ahead sensor)
+
+	// Person state: belongs to the NPC slot (ID), not to the genome,
+	// so it survives GA brain replacement.
+	BrainSwaps int     // times the GA replaced this person's genome
+	Mem        *Memory // fact memory (nil unless a Witness is attached)
+	ItemTag    uint32  // chronicle identity of the held item (0 = untracked)
 }
 
 // Alive returns true if NPC is still alive.
