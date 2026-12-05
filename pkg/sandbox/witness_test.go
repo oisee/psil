@@ -354,6 +354,31 @@ func TestTheftOffByDefault(t *testing.T) {
 	}
 }
 
+// With Theft off, opcode 0x9C must stay the inert 2-byte no-op it was: in
+// particular it must not yield (a yield makes the scheduler act mid-genome).
+func TestStealOpcodeInertWhenOff(t *testing.T) {
+	twoSteps := []byte{
+		micro.SmallNumOp(1), 0x8C, 0x00, // move north
+		micro.OpActSteal, 0x00,
+		micro.SmallNumOp(1), 0x8C, 0x00, // move north
+		micro.OpHalt,
+	}
+	for _, theft := range []bool{false, true} {
+		w := emptyWorld(32)
+		s := NewScheduler(w, 200, io.Discard)
+		s.Theft = theft
+		npc := placeNPC(t, w, twoSteps, 10, 10)
+		s.Tick()
+		want := 9 // no yield: Ring1 is applied once
+		if theft {
+			want = 8 // act.steal yields: one step before it, one after
+		}
+		if npc.Y != want {
+			t.Errorf("Theft=%v: y=%d, want %d", theft, npc.Y, want)
+		}
+	}
+}
+
 func TestStolenItemIsFollowed(t *testing.T) {
 	// thief steals a tool, then trades it to a fence for a weapon
 	w := emptyWorld(32)
