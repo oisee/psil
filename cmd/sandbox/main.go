@@ -226,6 +226,10 @@ type simConfig struct {
 	loopNoReset, loopDejaVu                  bool
 	temper                                   *sandbox.TemperConfig
 	foodPatch                                int
+	yield                                    *sandbox.Yield
+	foodSight, foodTTL                       int
+	forage                                   *sandbox.ForageConfig
+	threat                                   *sandbox.ThreatConfig
 }
 
 type simResult struct {
@@ -548,6 +552,7 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 	}
 	w.MaxFood = cfg.npcs * 3
 	w.FoodRate = 0.5
+	w.Yield, w.FoodSight, w.FoodTTL = cfg.yield, cfg.foodSight, cfg.foodTTL
 	maxItems := cfg.npcs / 2
 	if maxItems < 4 {
 		maxItems = 4
@@ -727,7 +732,7 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 			lp = sandbox.NewLoop(sched, ga, sandbox.LoopConfig{
 				L: cfg.loop, Remember: cfg.loopRemember, Develop: cfg.loopDevelop, Both: cfg.loopBoth,
 				NoReset: cfg.loopNoReset, Window: cfg.loopWindow, DejaVu: cfg.loopDejaVu, Seed: cfg.seed,
-				Temper: cfg.temper, Patch: cfg.foodPatch,
+				Temper: cfg.temper, Patch: cfg.foodPatch, Forage: cfg.forage, Threat: cfg.threat,
 			})
 		}
 
@@ -949,7 +954,55 @@ func main() {
 	temperPlace := flag.Bool("temper-place", false, "with --temper-mix: familiarity is that of the place (ticks recently spent in the current region of an 8x8 map), not of the habit trace")
 	temperWeight := flag.Int("temper-weight", 300, "with --temper-reward: fitness lost per lap at full drive and full mean signal")
 	foodPatch := flag.Int("food-patch", 0, "with --loop: new food falls in one quarter of the map, which changes every K laps (-1 = one quarter that stays, 0 = off)")
+	yieldGrid := flag.Int("yield-grid", 0, "food patches per side (0 = food falls anywhere); a few patches are rich, see the other --yield flags")
+	yieldRich := flag.Int("yield-rich", 3, "with --yield-grid: number of rich patches")
+	yieldShare := flag.Float64("yield-share", 0.75, "with --yield-grid: share of new food that falls in the rich patches")
+	yieldBlock := flag.Int("yield-block", 50, "with --yield-grid: ticks per block of the schedule")
+	yieldStay := flag.Float64("yield-stay", 0.9, "with --yield-grid: probability that the rich patches are the same in the next block")
+	yieldShuffle := flag.Bool("yield-shuffle", false, "with --yield-grid: control, the blocks of the schedule in random order")
+	foodSight := flag.Int("food-sight", 0, "how far food is seen, Manhattan (0 = 31, as before)")
+	foodTTL := flag.Int("food-ttl", 0, "food that is not eaten disappears after this many ticks (0 = never, as before)")
+	forage := flag.String("forage", "", "with --loop and --yield-grid: controller of every person: brain, value, shuffled, wsls, random, home, jitter (empty = off)")
+	forageHop := flag.Float64("forage-hop", 0.5, "with --forage random: probability of changing patch at a decision")
+	forageJitter := flag.Float64("forage-jitter", 0.35, "with --forage jitter: probability per tick of a random step")
+	forageHome := flag.Int("forage-home", 4, "with --forage home: distance from home beyond which the person is pulled back")
+	forageForget := flag.Float64("forage-forget", 1.0/300, "with --forage: per tick, estimates of patches the person is not in return to the prior at this rate")
+	forageAmnesia := flag.Bool("forage-amnesia", false, "with --forage: control, estimates are wiped at the end of every period")
+	threat := flag.Int("threat", 0, "with --forage: a nest in the first rich patch strikes everybody in that patch at this tick of every period (0 = off)")
+	threatPlan := flag.String("threat-plan", "ignore", "with --threat: what persons that know of the event do: ignore, dodge, fix, diag, flipped")
+	threatDamage := flag.Int("threat-damage", 50, "with --threat: health lost by a person that is struck")
+	threatWork := flag.Int("threat-work", 400, "with --threat: person-ticks of work that remove the nest")
+	threatLead := flag.Int("threat-lead", 12, "with --threat: ticks before the event at which persons that expect it leave the patch")
+	threatAmnesia := flag.Bool("threat-amnesia", false, "with --threat: control, what persons know of the event is wiped at the end of every period")
+	threatScramble := flag.Bool("threat-scramble", false, "with --threat: control, the event is remembered at another phase and in another patch")
+	threatNoNest := flag.Bool("threat-no-nest", false, "with --threat: control, no nest, so no event")
 	flag.Parse()
+
+	var yield *sandbox.Yield
+	if *yieldGrid > 0 {
+		yield = sandbox.NewYield(*yieldGrid, *yieldRich, *yieldShare, *yieldBlock, *yieldStay, *ticks / *yieldBlock+1, *yieldShuffle, *seed)
+	}
+	var forageCfg *sandbox.ForageConfig
+	if *forage != "" {
+		kind, err := sandbox.ParseForage(*forage)
+		if err != nil || yield == nil || *loop == 0 {
+			fmt.Fprintf(os.Stderr, "--forage: %v (needs --loop and --yield-grid)\n", err)
+			os.Exit(1)
+		}
+		c := sandbox.DefaultForageConfig()
+		c.Kind, c.Hop, c.Jitter, c.HomeRadius, c.Forget, c.Amnesia = kind, *forageHop, *forageJitter, *forageHome, *forageForget, *forageAmnesia
+		forageCfg = &c
+	}
+	var threatCfg *sandbox.ThreatConfig
+	if *threat > 0 {
+		plan, err := sandbox.ParsePlan(*threatPlan)
+		if err != nil || forageCfg == nil {
+			fmt.Fprintf(os.Stderr, "--threat: %v (needs --forage)\n", err)
+			os.Exit(1)
+		}
+		threatCfg = &sandbox.ThreatConfig{Phase: *threat, Damage: *threatDamage, Work: *threatWork, Lead: *threatLead, Plan: plan,
+			Amnesia: *threatAmnesia, Scramble: *threatScramble, NoNest: *threatNoNest}
+	}
 
 	var temper *sandbox.TemperConfig
 	if *temperMix != "" {
@@ -1021,6 +1074,11 @@ func main() {
 		loopDejaVu:      *loopDejaVu,
 		temper:          temper,
 		foodPatch:       *foodPatch,
+		yield:           yield,
+		foodSight:       *foodSight,
+		foodTTL:         *foodTTL,
+		forage:          forageCfg,
+		threat:          threatCfg,
 	}
 
 	if *ab {
