@@ -25,12 +25,6 @@ type Yield struct {
 	Block int      // ticks per block
 	Sched [][]byte // per block: the rich patches
 
-	// Extra: an optional overlay (the loop event of report 021): from tick
-	// ExtraFrom on, new food falls in patch ExtraPatch with probability
-	// ExtraShare, by the schedule otherwise. Off when ExtraShare is 0.
-	ExtraPatch int
-	ExtraShare float64
-	ExtraFrom  int
 }
 
 // NewYield draws a schedule of `blocks` blocks. stay = 1: the rich patches
@@ -79,12 +73,6 @@ func (y *Yield) Weight(tick, p int) float64 {
 			w = y.Share / float64(y.Rich)
 		}
 	}
-	if y.ExtraShare > 0 && tick >= y.ExtraFrom {
-		w *= 1 - y.ExtraShare
-		if p == y.ExtraPatch {
-			w += y.ExtraShare
-		}
-	}
 	return w
 }
 
@@ -100,13 +88,6 @@ func (y *Yield) MeanWeight(from, to, p int) float64 {
 // pick draws the patch a new food item falls in.
 func (y *Yield) pick(tick int, rng *rand.Rand) int {
 	u := rng.Float64()
-	if y.ExtraShare > 0 && tick >= y.ExtraFrom {
-		if u < y.ExtraShare {
-			rng.Intn(y.G*y.G - y.Rich) // keep the number of draws per item fixed
-			return y.ExtraPatch
-		}
-		u = (u - y.ExtraShare) / (1 - y.ExtraShare)
-	}
 	rich := y.rich(tick)
 	if u < y.Share {
 		rng.Intn(y.G*y.G - y.Rich)
