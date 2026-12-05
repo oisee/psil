@@ -115,6 +115,11 @@ type Fact struct {
 	Target uint16 // person ID
 	Item   byte   // item type, ItemGold, or ItemNone
 	Place  byte   // region index of the latest occurrence
+
+	// Lap stamps, kept only when Memory.Period is set (time loop).
+	Phase   int // phase (time mod Period) of the first stamped occurrence
+	Laps    int // different laps with an occurrence at that phase (within Window)
+	LastLap int // lap of the latest such occurrence
 }
 
 // MemorySize is the number of facts a person can hold.
@@ -125,6 +130,10 @@ const MemorySize = 24
 type Memory struct {
 	Facts [MemorySize]Fact
 	N     int
+
+	// Time loop only (see loop.go): with Period > 0 every entry also keeps
+	// lap stamps, where lap = (tick-Origin)/Period.
+	Period, Origin, Window int
 }
 
 // Remember stores a fact, folding it into a matching entry if there is one.
@@ -135,12 +144,18 @@ func (m *Memory) Remember(f Fact) {
 	if f.First == 0 {
 		f.First = f.Tick
 	}
+	if m.Period > 0 {
+		f.Phase, f.LastLap, f.Laps = (f.Tick-m.Origin)%m.Period, (f.Tick-m.Origin)/m.Period, 1
+	}
 	for i := 0; i < m.N; i++ {
 		e := &m.Facts[i]
 		if e.Kind == f.Kind && e.Actor == f.Actor && e.Target == f.Target && e.Item == f.Item {
 			e.Tick = f.Tick
 			e.Place = f.Place
 			e.Count += f.Count
+			if m.Period > 0 {
+				e.stamp(f, m.Period, m.Window)
+			}
 			return
 		}
 	}
@@ -156,6 +171,17 @@ func (m *Memory) Remember(f Fact) {
 		}
 	}
 	m.Facts[oldest] = f
+}
+
+// lapsOf returns the lap stamp of the entry f folds into (0 if none).
+func (m *Memory) lapsOf(f Fact) int {
+	for i := 0; i < m.N; i++ {
+		e := &m.Facts[i]
+		if e.Kind == f.Kind && e.Actor == f.Actor && e.Target == f.Target && e.Item == f.Item {
+			return e.Laps
+		}
+	}
+	return 0
 }
 
 // Recalls reports whether the memory still holds an entry of this kind,
@@ -236,6 +262,13 @@ type Witness struct {
 	Witnessed map[byte][2]int // per fact kind: [events, events with >=1 witness]
 	Recall    []RecallStat
 
+	Shift int  // added to World.Tick in memories (a time loop rewinds the world clock)
+	Quiet bool // suppress chronicle lines until Finish (the loop writes lap records only)
+	// DejaVu: when a person sees or takes part in an event that its memory
+	// already holds from an earlier lap at the same phase, NPC.DejaVu is set
+	// to the number of laps; brains read it once in Ring0NearTrust.
+	DejaVu bool
+
 	world    *World
 	persons  map[uint16]*personRec
 	ids      []uint16          // person IDs in order of appearance
@@ -270,8 +303,11 @@ func NewWitness(w *World, out io.Writer) *Witness {
 	return wt
 }
 
+// now is the time memories are stamped with.
+func (wt *Witness) now() int { return wt.world.Tick + wt.Shift }
+
 func (wt *Witness) emit(v interface{}) {
-	if wt.enc != nil {
+	if wt.enc != nil && !wt.Quiet {
 		wt.enc.Encode(v)
 	}
 }
@@ -340,6 +376,11 @@ func (wt *Witness) observe(f Fact, x, y int) []uint16 {
 			npc.Mem = &Memory{}
 		}
 		npc.Mem.Remember(f)
+		if wt.DejaVu {
+			if laps := npc.Mem.lapsOf(f); laps >= 2 {
+				npc.DejaVu = laps
+			}
+		}
 		if !own {
 			witnesses = append(witnesses, npc.ID)
 		}
@@ -379,7 +420,7 @@ func (wt *Witness) theft(thief, victim *NPC, item byte, gold int) {
 	}
 	w := wt.world
 	rec := &TheftRecord{
-		Case: len(wt.Thefts) + 1, Tick: w.Tick,
+		Case: len(wt.Thefts) + 1, Tick: wt.now(),
 		Thief: thief.ID, Victim: victim.ID,
 		Item: item, Gold: gold,
 		X: victim.X, Y: victim.Y, Place: w.PlaceOf(victim.X, victim.Y),
@@ -390,7 +431,7 @@ func (wt *Witness) theft(thief, victim *NPC, item byte, gold int) {
 	} else {
 		rec.ItemID = wt.tagItem(thief, item)
 	}
-	rec.Witnesses = wt.observe(Fact{Tick: w.Tick, Kind: FactTheft, Actor: thief.ID, Target: victim.ID, Item: item, Place: rec.Place}, rec.X, rec.Y)
+	rec.Witnesses = wt.observe(Fact{Tick: wt.now(), Kind: FactTheft, Actor: thief.ID, Target: victim.ID, Item: item, Place: rec.Place}, rec.X, rec.Y)
 	wt.Thefts = append(wt.Thefts, rec)
 
 	place := PlaceName(rec.Place)
@@ -429,7 +470,7 @@ func (wt *Witness) attack(attacker, target *NPC, killed bool, looted byte) {
 		wt.Kills++
 	}
 	for _, k := range kinds {
-		ws := wt.observe(Fact{Tick: w.Tick, Kind: k, Actor: attacker.ID, Target: target.ID, Place: place}, target.X, target.Y)
+		ws := wt.observe(Fact{Tick: wt.now(), Kind: k, Actor: attacker.ID, Target: target.ID, Place: place}, target.X, target.Y)
 		ev := eventLine{T: "event", Tick: w.Tick, Kind: FactKindName(k),
 			Actor: PersonName(attacker.ID), Target: PersonName(target.ID),
 			X: target.X, Y: target.Y, Place: PlaceName(place), Witnesses: names(ws)}
@@ -467,7 +508,7 @@ func (wt *Witness) flushTrades() {
 		a, b := t.a, t.b
 		wt.Trades++
 		place := w.PlaceOf(a.X, a.Y)
-		ws := wt.observe(Fact{Tick: w.Tick, Kind: FactTrade, Actor: a.ID, Target: b.ID, Item: t.itemA, Place: place}, a.X, a.Y)
+		ws := wt.observe(Fact{Tick: wt.now(), Kind: FactTrade, Actor: a.ID, Target: b.ID, Item: t.itemA, Place: place}, a.X, a.Y)
 		wt.emit(eventLine{T: "event", Tick: w.Tick, Kind: "trade",
 			Actor: PersonName(a.ID), Target: PersonName(b.ID),
 			Item: ItemName(t.itemA), Item2: ItemName(t.itemB),
@@ -539,7 +580,7 @@ func (wt *Witness) endTick() {
 	w := wt.world
 	for i := range wt.Recall {
 		rs := &wt.Recall[i]
-		for rs.cursor < len(wt.Thefts) && wt.Thefts[rs.cursor].Tick+rs.Delay <= w.Tick {
+		for rs.cursor < len(wt.Thefts) && wt.Thefts[rs.cursor].Tick+rs.Delay <= wt.now() {
 			th := wt.Thefts[rs.cursor]
 			rs.cursor++
 			rs.Due++
@@ -652,17 +693,19 @@ type memFact struct {
 	Target string `json:"target"`
 	Item   string `json:"item,omitempty"`
 	Place  string `json:"place"`
+	Laps   int    `json:"laps,omitempty"`
 }
 
 // Finish writes each living person's memory, the has() facts for stolen
 // items still held, and the summary. Call once after the last tick.
 func (wt *Witness) Finish() Summary {
 	w := wt.world
+	wt.Quiet = false
 	for _, npc := range w.NPCs {
 		facts := []memFact{}
 		for _, f := range npc.Mem.List() {
 			mf := memFact{First: f.First, Tick: f.Tick, Count: f.Count, Kind: FactKindName(f.Kind),
-				Actor: PersonName(f.Actor), Target: PersonName(f.Target), Place: PlaceName(f.Place)}
+				Actor: PersonName(f.Actor), Target: PersonName(f.Target), Place: PlaceName(f.Place), Laps: f.Laps}
 			if f.Item != ItemNone {
 				mf.Item = ItemName(f.Item)
 			}
