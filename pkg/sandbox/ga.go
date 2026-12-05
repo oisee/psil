@@ -104,7 +104,10 @@ func (ga *GA) Evolve(npcs []*NPC) []*NPC {
 	}
 
 	// Generate offspring for all victims
-	for victim := range victims {
+	for _, victim := range sorted { // DET: fixed order instead of random map order
+		if !victims[victim] {
+			continue
+		}
 		parentA := ga.tournamentSelect(pool)
 		parentB := ga.tournamentSelect(pool)
 
