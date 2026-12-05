@@ -108,7 +108,7 @@ that window.
    within 8 cells (39–99% in WFC mode). Most thefts are gold, not items.
 5. **Memory holds for 200 ticks, less for 1000.** 59–83% of seeded thefts are
    still recalled by a living witness after 200 ticks, 24–52% after 1000. In
-   the seeded runs the loss is witnesses dying, not forgetting: of 1146 thefts
+   the seeded runs the loss is witnesses dying, not forgetting: of 1490 thefts
    that had a witness still alive at +200 or +1000, one was forgotten. Where
    theft is frequent the 24-entry memory overflows: in WFC mode at npcs 128,
    11 513 thefts had a living witness after 1000 ticks and 1686 were recalled.
