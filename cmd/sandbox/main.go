@@ -221,6 +221,9 @@ type simConfig struct {
 	memory                                   bool
 	chronicle                                string
 	sight                                    int
+	loop, loopStart, loopWindow              int
+	loopRemember, loopDevelop, loopBoth      float64
+	loopNoReset, loopDejaVu                  bool
 }
 
 type simResult struct {
@@ -573,7 +576,7 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 		numThieves = int(float64(cfg.npcs) * cfg.thiefFrac)
 	}
 	var chronicleBuf *bufio.Writer
-	if cfg.memory || cfg.chronicle != "" {
+	if cfg.memory || cfg.chronicle != "" || cfg.loop > 0 {
 		var out io.Writer
 		if cfg.chronicle != "" {
 			cf, err := os.Create(cfg.chronicle)
@@ -590,6 +593,7 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 			sched.Wit.Sight = cfg.sight
 		}
 		ga.OnReplace = sched.Wit.Rebrain
+		sched.Wit.Quiet = cfg.loop > 0 // a loop chronicle holds lap records, not events
 	}
 
 	numTraders := int(float64(cfg.npcs) * cfg.traderFrac)
@@ -713,11 +717,26 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 		}
 	}
 
+	var lp *sandbox.Loop
 	for tick := 0; tick < cfg.ticks; tick++ {
+		// Time loop: snapshot at loopStart; from then on the loop owns
+		// evolution and nothing below the lap bookkeeping runs.
+		if cfg.loop > 0 && tick == cfg.loopStart {
+			lp = sandbox.NewLoop(sched, ga, sandbox.LoopConfig{
+				L: cfg.loop, Remember: cfg.loopRemember, Develop: cfg.loopDevelop, Both: cfg.loopBoth,
+				NoReset: cfg.loopNoReset, Window: cfg.loopWindow, DejaVu: cfg.loopDejaVu, Seed: cfg.seed,
+			})
+		}
+
 		sched.Tick()
 
 		if rec != nil {
 			rec.RecordTick(tick, w, sched)
+		}
+
+		if lp != nil {
+			lp.AfterTick()
+			continue
 		}
 
 		// Inject custom genome at specified tick
@@ -802,6 +821,9 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 
 	if cfg.theft {
 		fmt.Fprintf(os.Stderr, "thefts=%d\n", sched.TheftCount)
+	}
+	if lp != nil {
+		fmt.Fprintf(os.Stderr, "loop: start=%d L=%d laps=%d reset=%v\n", cfg.loopStart, cfg.loop, lp.Lap, !cfg.loopNoReset)
 	}
 	if sched.Wit != nil {
 		sum := sched.Wit.Finish()
@@ -905,6 +927,14 @@ func main() {
 	memory := flag.Bool("memory", false, "give persons a fact memory of events they witness (passive)")
 	chronicle := flag.String("chronicle", "", "write events, witnesses, facts and final memories to a JSONL file (implies --memory)")
 	sight := flag.Int("sight", sandbox.DefaultSight, "sight radius (Manhattan) for witnesses")
+	loop := flag.Int("loop", 0, "time loop: restore the world every N ticks (0 = off; implies --memory)")
+	loopStart := flag.Int("loop-start", 1000, "with --loop: tick of the snapshot the world is restored to")
+	loopRemember := flag.Float64("loop-remember", 0, "with --loop: fraction of rememberers (memory is not restored)")
+	loopDevelop := flag.Float64("loop-develop", 0, "with --loop: fraction of developers (genome is not restored, GA at the end of each lap)")
+	loopBoth := flag.Float64("loop-both", 0, "with --loop: fraction that is rememberer and developer at once")
+	loopNoReset := flag.Bool("loop-noreset", false, "with --loop: control run, same bookkeeping every N ticks but the world is never restored")
+	loopWindow := flag.Int("loop-window", 2, "with --loop: phase tolerance (ticks) of the loop detectors")
+	loopDejaVu := flag.Bool("loop-dejavu", false, "with --loop: sensor 17 reads in how many laps the event just seen was already seen")
 	flag.Parse()
 
 	var mode sandbox.CrossoverMode
@@ -953,6 +983,14 @@ func main() {
 		memory:          *memory,
 		chronicle:       *chronicle,
 		sight:           *sight,
+		loop:            *loop,
+		loopStart:       *loopStart,
+		loopWindow:      *loopWindow,
+		loopRemember:    *loopRemember,
+		loopDevelop:     *loopDevelop,
+		loopBoth:        *loopBoth,
+		loopNoReset:     *loopNoReset,
+		loopDejaVu:      *loopDejaVu,
 	}
 
 	if *ab {

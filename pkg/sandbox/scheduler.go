@@ -34,6 +34,7 @@ type Scheduler struct {
 
 	Theft bool     // enable ActionSteal / act.steal
 	Wit   *Witness // optional observer: memory, witnesses, chronicle (nil = off)
+	Loop  *Loop    // optional time loop (nil = off); here it only records actions
 }
 
 // NewScheduler creates a scheduler for the given world.
@@ -62,6 +63,10 @@ func (s *Scheduler) Tick() {
 
 		// 2. Think: run genome
 		s.think(npc)
+		if npc.DejaVu != 0 {
+			s.Loop.sawDejaVu(npc)
+			npc.DejaVu = 0 // it was readable for one think
+		}
 
 		// 3. Act: read Ring1, apply to world
 		s.act(npc)
@@ -192,7 +197,7 @@ func (s *Scheduler) sense(npc *NPC) {
 	vm.MemWrite(Ring0MyItem, int16(npc.Item))
 	dist, _ := w.NearestItem(npc.X, npc.Y)
 	vm.MemWrite(Ring0NearItem, int16(dist))
-	vm.MemWrite(Ring0NearTrust, 0) // stub for Phase 3
+	vm.MemWrite(Ring0NearTrust, int16(npc.DejaVu)) // 0 unless Witness.DejaVu (time loop)
 	vm.MemWrite(Ring0NearDir, int16(nearNPCDir))
 	vm.MemWrite(Ring0ItemDir, int16(w.NearestItemDir(npc.X, npc.Y)))
 	vm.MemWrite(Ring0Rng, int16(npc.Rand()))
@@ -332,6 +337,8 @@ func (s *Scheduler) act(npc *NPC) {
 			action = int(npc.Rand() % 3)     // random action 0-2 (idle/eat/attack)
 		}
 	}
+
+	s.Loop.acted(npc, moveDir, action, vm.MemRead(64+Ring1Target))
 
 	// Apply movement
 	if moveDir >= DirNorth && moveDir <= DirWest {

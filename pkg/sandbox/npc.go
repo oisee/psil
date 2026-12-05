@@ -143,6 +143,7 @@ type NPC struct {
 	BrainSwaps int     // times the GA replaced this person's genome
 	Mem        *Memory // fact memory (nil unless a Witness is attached)
 	ItemTag    uint32  // chronicle identity of the held item (0 = untracked)
+	DejaVu     int     // see Witness.DejaVu (0 unless that is on)
 }
 
 // Alive returns true if NPC is still alive.
