@@ -145,6 +145,7 @@ type NPC struct {
 	ItemTag    uint32  // chronicle identity of the held item (0 = untracked)
 	DejaVu     int     // see Witness.DejaVu (0 unless that is on)
 	Habit      *Habit  // habit trace and drives (nil unless temperaments are on, see temper.go)
+	Fg         *Forager // forager state (nil unless foragers are on, see forage.go)
 }
 
 // Alive returns true if NPC is still alive.

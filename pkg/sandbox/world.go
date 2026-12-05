@@ -60,6 +60,7 @@ type World struct {
 	Rng         *rand.Rand
 	NextID      uint16
 	FoodSpawned int
+	FoodLost    int // food removed by FoodTTL
 
 	// Poison tile lifetimes: grid index → tick when placed
 	PoisonTTL map[int]int
@@ -74,6 +75,41 @@ type World struct {
 	// Food patch (see SetFoodPatch): PatchSide > 0 confines new food to the
 	// square of that side whose corner is (PatchX, PatchY).
 	PatchSide, PatchX, PatchY int
+
+	// Yield patches (see forage.go): nil = food falls anywhere.
+	Yield *Yield
+	// FoodSight: how far food is seen (Manhattan), by the food sensors and by
+	// the foragers. 0 = as far as the sensors ever reached (31).
+	FoodSight int
+	// FoodTTL: food not eaten disappears after this many ticks (0 = never).
+	FoodTTL int
+	foodAge []uint16 // parallel to Grid, ticks a food tile has lain (only with FoodTTL)
+}
+
+// ageFood removes food that has lain for more than FoodTTL ticks.
+func (w *World) ageFood() {
+	if w.FoodTTL <= 0 {
+		return
+	}
+	if w.foodAge == nil {
+		w.foodAge = make([]uint16, len(w.Grid))
+	}
+	for i, t := range w.Grid {
+		if t.Type() != TileFood {
+			w.foodAge[i] = 0
+		} else if w.foodAge[i]++; int(w.foodAge[i]) > w.FoodTTL {
+			w.SetTile(i%w.Size, i/w.Size, MakeTile(TileEmpty))
+			w.foodAge[i] = 0
+			w.FoodLost++
+		}
+	}
+}
+
+func (w *World) foodSight() int {
+	if w.FoodSight > 0 && w.FoodSight < maxSearchRadius {
+		return w.FoodSight
+	}
+	return maxSearchRadius
 }
 
 // NewWorld creates a Size×Size world.
@@ -412,6 +448,10 @@ func (w *World) RespawnFood() {
 			if w.PatchSide > 0 { // same draws, squeezed into the patch
 				x, y = w.PatchX+x*w.PatchSide/w.Size, w.PatchY+y*w.PatchSide/w.Size
 			}
+			if w.Yield != nil { // squeezed into the patch the schedule picks
+				x0, y0, x1, y1 := w.patchBounds(w.Yield.pick(w.Tick, w.Rng))
+				x, y = x0+x*(x1-x0)/w.Size, y0+y*(y1-y0)/w.Size
+			}
 			if w.TileAt(x, y).Type() != TileEmpty || w.OccAt(x, y) != 0 {
 				continue
 			}
@@ -472,7 +512,7 @@ const maxSearchRadius = 31
 
 // NearestFood returns Manhattan distance to nearest food tile, or 31 if none.
 func (w *World) NearestFood(x, y int) int {
-	for d := 0; d <= maxSearchRadius; d++ {
+	for d, lim := 0, w.foodSight(); d <= lim; d++ {
 		found := false
 		w.scanManhattanRing(x, y, d, func(fx, fy int) bool {
 			if w.TileAt(fx, fy).Type() == TileFood {
@@ -490,7 +530,7 @@ func (w *World) NearestFood(x, y int) int {
 
 // NearestFoodDir returns the direction (1=N,2=E,3=S,4=W) toward nearest food, or 0.
 func (w *World) NearestFoodDir(x, y int) int {
-	for d := 0; d <= maxSearchRadius; d++ {
+	for d, lim := 0, w.foodSight(); d <= lim; d++ {
 		bx, by := -1, -1
 		w.scanManhattanRing(x, y, d, func(fx, fy int) bool {
 			if w.TileAt(fx, fy).Type() == TileFood {

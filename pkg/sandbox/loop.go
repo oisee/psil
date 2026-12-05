@@ -64,6 +64,8 @@ type LoopConfig struct {
 	// Patch: 0 = food falls anywhere. K > 0: new food falls in one quarter of
 	// the map, which changes every K laps. K < 0: in one quarter that stays.
 	Patch int
+
+	Forage *ForageConfig // foragers for everybody (nil = off, see forage.go); needs World.Yield
 }
 
 // stamp updates the lap stamps of entry e for a new occurrence f.
@@ -156,6 +158,7 @@ type LapRecord struct {
 	Castes  map[string]*CasteLap  `json:"castes"`
 	Tempers map[string]*TemperLap `json:"tempers,omitempty"` // by temperament (only with LoopConfig.Temper)
 	Patch   *int                  `json:"patch,omitempty"`   // quarter the food fell in (only with LoopConfig.Patch)
+	Forage  *ForageLap            `json:"forage,omitempty"`  // foragers (only with LoopConfig.Forage)
 }
 
 // Loop drives a time loop over a Scheduler. Call AfterTick after every Tick.
@@ -175,6 +178,8 @@ type Loop struct {
 	grid        []Tile
 	occ         []uint16
 	cooldowns   []byte
+	foodAge     []uint16
+	foodLost    int
 	poison      map[int]int
 	foodCount   int
 	itemCount   int
@@ -203,6 +208,9 @@ type Loop struct {
 	dejaVu    [numCastes]int
 
 	tm *loopTemper // temperaments (nil = off)
+
+	fgBase  []forageBase // foragers' counters when the lap began
+	fgWorld forageWorld
 }
 
 // NewLoop snapshots the world as it is now and starts lap 1. The scheduler
@@ -245,6 +253,7 @@ func NewLoop(s *Scheduler, ga *GA, cfg LoopConfig) *Loop {
 	lp.grid = append([]Tile(nil), w.Grid...)
 	lp.occ = append([]uint16(nil), w.OccGrid...)
 	lp.cooldowns = append([]byte(nil), w.Cooldowns...)
+	lp.foodAge, lp.foodLost = append([]uint16(nil), w.foodAge...), w.FoodLost
 	lp.poison = make(map[int]int, len(w.PoisonTTL))
 	for k, v := range w.PoisonTTL {
 		lp.poison[k] = v
@@ -266,6 +275,9 @@ func NewLoop(s *Scheduler, ga *GA, cfg LoopConfig) *Loop {
 	}
 	if cfg.Patch != 0 {
 		w.SetFoodPatch(0)
+	}
+	if cfg.Forage != nil {
+		lp.initForage(*cfg.Forage)
 	}
 	for i, p := range lp.People {
 		if p.Mem == nil {
@@ -442,6 +454,9 @@ func (lp *Loop) endLap() *LapRecord {
 	if lp.tm != nil {
 		lp.tm.record(lp, &rec, gain)
 	}
+	if lp.s.Forage != nil {
+		lp.recordForage(&rec)
+	}
 	if lp.Cfg.Patch != 0 {
 		q := 0
 		if lp.Cfg.Patch > 0 {
@@ -512,6 +527,11 @@ func (lp *Loop) restore() {
 	copy(w.Grid, lp.grid)
 	copy(w.OccGrid, lp.occ)
 	copy(w.Cooldowns, lp.cooldowns)
+	copy(w.foodAge, lp.foodAge)
+	if lp.foodAge == nil {
+		w.foodAge = nil
+	}
+	w.FoodLost = lp.foodLost
 	w.PoisonTTL = make(map[int]int, len(lp.poison))
 	for k, v := range lp.poison {
 		w.PoisonTTL[k] = v

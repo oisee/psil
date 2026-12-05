@@ -36,6 +36,7 @@ type Scheduler struct {
 	Wit   *Witness // optional observer: memory, witnesses, chronicle (nil = off)
 	Loop  *Loop    // optional time loop (nil = off); here it only records actions
 	Temper *Temper // optional temperaments (nil = off): habit traces and reflexes of persons with a Habit
+	Forage *ForageConfig // optional foragers (nil = off): controllers of persons with a Forager, see forage.go
 }
 
 // NewScheduler creates a scheduler for the given world.
@@ -157,6 +158,8 @@ func (s *Scheduler) Tick() {
 	if w.Tick > 0 && w.Tick%1024 == 0 {
 		w.Blight()
 	}
+
+	w.ageFood()
 
 	// 6c. Decay tile cooldowns
 	for i := range w.Cooldowns {
@@ -356,6 +359,10 @@ func (s *Scheduler) act(npc *NPC) {
 		npc.Habit.did(action)
 	}
 
+	if npc.Fg != nil && s.Forage != nil {
+		moveDir, action = s.forage(npc, moveDir, action)
+	}
+
 	s.Loop.acted(npc, moveDir, action, vm.MemRead(64+Ring1Target))
 
 	// Apply movement
@@ -387,6 +394,9 @@ func (s *Scheduler) act(npc *NPC) {
 		if !blocked {
 			// Clear old occupancy
 			w.ClearOcc(npc.X, npc.Y)
+			if npc.Fg != nil && (nx != npc.X || ny != npc.Y) {
+				npc.Fg.Steps++
+			}
 			npc.X = nx
 			npc.Y = ny
 			w.SetOcc(npc.X, npc.Y, npc.ID)
@@ -754,6 +764,10 @@ func (s *Scheduler) tryEat(npc *NPC, x, y int) bool {
 			npc.Health = 100
 		}
 		npc.FoodEaten++
+		if npc.Fg != nil {
+			npc.Fg.Ate++
+			npc.Fg.ateNow = true
+		}
 		npc.Hunger = 0
 		// Eating relieves stress
 		npc.Stress -= 2
