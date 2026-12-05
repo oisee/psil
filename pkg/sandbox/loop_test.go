@@ -243,6 +243,13 @@ func TestLoopRememberersActAlikeDevelopersDoNot(t *testing.T) {
 		if rm.SameDay != rm.N || l.SameDay != l.N {
 			t.Fatalf("lap %d: somebody changed their day: %+v %+v", k+1, rm, l)
 		}
+		if rm.SawEvent < 2 || rm.SawEvent > rm.N-rm.NoMemory || l.SawEvent != recs[0].Castes["looper"].SawEvent {
+			t.Fatalf("lap %d: saw_event %d of %d rememberers (%d with no memory), loopers %d", k+1, rm.SawEvent, rm.N, rm.NoMemory, l.SawEvent)
+		}
+		if k+1 >= 3 && rm.NoticedPhase != rm.SawEvent {
+			// an exact replay shows every witness the same events at the same ticks
+			t.Fatalf("lap %d: %d rememberers saw an event, %d noticed", k+1, rm.SawEvent, rm.NoticedPhase)
+		}
 		if rm.MaxLaps != k+1 {
 			t.Fatalf("lap %d: rememberers' best lap stamp is %d, want %d", k+1, rm.MaxLaps, k+1)
 		}

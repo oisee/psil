@@ -1,10 +1,13 @@
 package sandbox
 
 import (
+	"bytes"
 	"fmt"
 	"hash/fnv"
 	"math/rand"
 	"sort"
+
+	"github.com/psilLang/psil/pkg/micro"
 )
 
 // Time loop.
@@ -126,11 +129,13 @@ type CasteLap struct {
 	Rewritten    int     `json:"rewritten,omitempty"`  // genomes the GA rewrote at the end of this lap
 	Facts        float64 `json:"facts"`                // mean number of facts in memory
 	NoMemory     int     `json:"no_memory"`            // persons with an empty memory
+	SawEvent     int     `json:"saw_event"`            // persons who remembered at least one event of this lap
 	MaxLaps      int     `json:"max_laps"`             // largest lap stamp in any memory
 	NoticedPlain int     `json:"noticed_plain"`        // persons whose NoticesPlain has fired, this lap or earlier
 	NoticedPhase int     `json:"noticed_phase"`        // same for NoticesPhase(3)
 	DejaVu       int     `json:"deja_vu,omitempty"`    // thinks during which the deja vu sensor was non-zero
 	Acts         []int   `json:"acts,omitempty"`       // actions taken in this lap, by action code
+	Reads17      int     `json:"reads_17"`             // genomes that read sensor 17 (deja vu) somewhere
 	genomes      map[string]bool
 	Genomes      int `json:"genomes"` // distinct genomes at the end of the lap (before the GA)
 }
@@ -376,9 +381,18 @@ func (lp *Loop) endLap() *LapRecord {
 			cl.FitBest = gain[i]
 		}
 		cl.genomes[string(p.Genome)] = true
+		if bytes.Contains(p.Genome, []byte{micro.OpRing0R, Ring0NearTrust}) {
+			cl.Reads17++
+		}
 		cl.Facts += float64(p.Mem.N)
 		if p.Mem.N == 0 {
 			cl.NoMemory++
+		}
+		for k := 0; k < p.Mem.N; k++ {
+			if p.Mem.Facts[k].Tick >= rec.Time-lp.Cfg.L {
+				cl.SawEvent++
+				break
+			}
 		}
 		if ml := p.Mem.MaxLaps(); ml > cl.MaxLaps {
 			cl.MaxLaps = ml
