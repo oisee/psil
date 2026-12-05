@@ -216,6 +216,11 @@ type simConfig struct {
 	genomeGrowEvery                          int
 	gasGrowDelta                             int
 	gasGrowEvery                             int
+	theft                                    bool
+	thiefFrac                                float64
+	memory                                   bool
+	chronicle                                string
+	sight                                    int
 }
 
 type simResult struct {
@@ -557,6 +562,36 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 
 	sched := sandbox.NewScheduler(w, cfg.gas, io.Discard)
 
+	// Witness world (all off by default: no effect on existing seeds)
+	numThieves := 0
+	if cfg.theft {
+		sched.Theft = true
+		ga.ExtraActs = []byte{0x9C} // act.steal
+		if cfg.wfcGenome {
+			ga.Archetypes = append(ga.Archetypes, sandbox.ThiefGenome)
+		}
+		numThieves = int(float64(cfg.npcs) * cfg.thiefFrac)
+	}
+	var chronicleBuf *bufio.Writer
+	if cfg.memory || cfg.chronicle != "" {
+		var out io.Writer
+		if cfg.chronicle != "" {
+			cf, err := os.Create(cfg.chronicle)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "chronicle: %v\n", err)
+				os.Exit(1)
+			}
+			defer cf.Close()
+			chronicleBuf = bufio.NewWriter(cf)
+			out = chronicleBuf
+		}
+		sched.Wit = sandbox.NewWitness(w, out)
+		if cfg.sight > 0 {
+			sched.Wit.Sight = cfg.sight
+		}
+		ga.OnReplace = sched.Wit.Rebrain
+	}
+
 	numTraders := int(float64(cfg.npcs) * cfg.traderFrac)
 	numForagers := cfg.npcs / 4
 	numCrafters := cfg.npcs / 10
@@ -579,6 +614,9 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 		} else if i < numTraders+numForagers+numCrafters+numTeachers {
 			genome = make([]byte, len(teacherGenome))
 			copy(genome, teacherGenome)
+		} else if i >= cfg.npcs-numThieves {
+			genome = make([]byte, len(sandbox.ThiefGenome))
+			copy(genome, sandbox.ThiefGenome)
 		} else {
 			genome = ga.RandomGenome(24 + rng.Intn(16))
 		}
@@ -725,6 +763,9 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 						traderGenome, foragerGenome, crafterGenome, teacherGenome,
 						farmerGenome, fighterGenome, healerGenome,
 					}
+					if numThieves > 0 {
+						archetypes = append(archetypes, sandbox.ThiefGenome)
+					}
 					src := archetypes[refillIdx%len(archetypes)]
 					genome = make([]byte, len(src))
 					copy(genome, src)
@@ -758,6 +799,19 @@ func runFullSimulation(cfg simConfig, csvOut bool) {
 	}
 
 	printFinalReport(cfg, w, sched)
+
+	if cfg.theft {
+		fmt.Fprintf(os.Stderr, "thefts=%d\n", sched.TheftCount)
+	}
+	if sched.Wit != nil {
+		sum := sched.Wit.Finish()
+		if chronicleBuf != nil {
+			chronicleBuf.Flush()
+		}
+		fmt.Fprintf(os.Stderr, "witness: sight=%d persons=%d thefts=%d (witnessed %d) attacks=%d (witnessed %d) kills=%d (witnessed %d) trades=%d (witnessed %d)\n",
+			sum.Sight, sum.Persons, sum.Thefts, sum.TheftsWitness, sum.Attacks, sum.AttacksWitness,
+			sum.Kills, sum.KillsWitness, sum.Trades, sum.TradesWitness)
+	}
 
 	if csvOut {
 		printCSV(timeline, os.Stdout)
@@ -846,6 +900,11 @@ func main() {
 	gasGrowDelta := flag.Int("gas-grow", 10, "increase gas by this amount each period (0=off)")
 	gasGrowEvery := flag.Int("gas-grow-every", 70000, "ticks between gas increases")
 	ab := flag.Bool("ab", false, "run both growth and classic modes, print comparison")
+	theft := flag.Bool("theft", false, "enable the steal action (act.steal / action 10)")
+	thieves := flag.Float64("thieves", 0.125, "with --theft: fraction of initial population seeded with the thief genome (0 = let theft evolve)")
+	memory := flag.Bool("memory", false, "give persons a fact memory of events they witness (passive)")
+	chronicle := flag.String("chronicle", "", "write events, witnesses, facts and final memories to a JSONL file (implies --memory)")
+	sight := flag.Int("sight", sandbox.DefaultSight, "sight radius (Manhattan) for witnesses")
 	flag.Parse()
 
 	var mode sandbox.CrossoverMode
@@ -889,6 +948,11 @@ func main() {
 		genomeGrowEvery: *genomeGrowEvery,
 		gasGrowDelta:    *gasGrowDelta,
 		gasGrowEvery:    *gasGrowEvery,
+		theft:           *theft,
+		thiefFrac:       *thieves,
+		memory:          *memory,
+		chronicle:       *chronicle,
+		sight:           *sight,
 	}
 
 	if *ab {
