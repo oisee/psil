@@ -418,6 +418,10 @@ func TestTemperLeastVisited(t *testing.T) {
 	if got := r.Habit.Visits[3*8+3]; got != 3 {
 		t.Fatalf("visit count of the home region after 3 ticks: %d", got)
 	}
+	ts.until(66, nil) // and kept across periods
+	if got := r.Habit.Visits[3*8+3]; got != 66 {
+		t.Fatalf("visit count of the home region after 66 ticks: %d", got)
+	}
 }
 
 // Both drives high: the walk away is cut short by the pull back. Out for 6
@@ -798,5 +802,75 @@ func TestFoodPatch(t *testing.T) {
 	}
 	if r := loopSim(1, LoopConfig{L: 20}, 2, nil); r.lp.Records[0].Patch != nil || r.s.World.PatchSide != 0 {
 		t.Fatalf("patch on without being asked for")
+	}
+}
+
+// Variants of the familiarity signal. Near: a bin that begins within that
+// many cells of the habitual cell is still familiar. Place: familiarity is
+// the time recently spent in the current region, whatever the phase.
+func TestTemperNearAndPlace(t *testing.T) {
+	for _, near := range []int{0, 2, 3} {
+		cfg := DefaultTemperConfig()
+		cfg.Near = near
+		ts := newTemperSim(32, cfg)
+		p := ts.person(t, TemperPlain, idleGenome, 10, 10)
+		ts.until(128, nil)
+		ts.teleport(p, 13, 10)
+		ts.until(192, nil)
+		// 32 steps after two periods; a third period three cells away adds
+		// 32 if that is near enough and takes 64 away if not
+		if want := map[bool]int{true: 64, false: 0}[near >= 3]; p.Habit.fam != want || p.Habit.Surprise != 30 {
+			t.Errorf("near %d: familiarity steps %d (want %d), surprise %d (want 30)", near, p.Habit.fam, want, p.Habit.Surprise)
+		}
+	}
+
+	cfg := reflexCfg()
+	cfg.Place = true
+	ts := newTemperSim(64, cfg) // regions of 8x8 cells, period 64
+	s := ts.person(t, TemperSeeker, idleGenome, 30, 20)
+	p := ts.person(t, TemperPlain, idleGenome, 30, 40)
+	// the seeker has spent 27 of 64 ticks here when tick 26 begins (42 > 40)
+	ts.until(26, nil)
+	if s.X != 30 || s.Habit.Familiarity != 39 {
+		t.Fatalf("seeker before tick 26: x %d, place familiarity %d; want 30 and 39", s.X, s.Habit.Familiarity)
+	}
+	// it crosses into the next region (x 32) and is released there
+	ts.until(30, nil)
+	if d := abs(s.X-30) + abs(s.Y-20); d != 2 || s.Habit.SeekFires != 2 || s.Habit.Reflex != ReflexNone || s.Habit.Familiarity > 5 {
+		t.Fatalf("seeker at tick 30: %d cells away after %d seek steps, reflex %d, familiarity %d; want 2, 2, none, small",
+			d, s.Habit.SeekFires, s.Habit.Reflex, s.Habit.Familiarity)
+	}
+	// the plain person needs 53 of 64 ticks (82 > 80): tick 52
+	ts.until(52, nil)
+	if p.X != 30 || p.Y != 40 {
+		t.Fatalf("plain person moved before tick 52")
+	}
+	ts.until(54, nil)
+	if d := abs(p.X-30) + abs(p.Y-40); d != 2 {
+		t.Fatalf("plain person at tick 54: %d cells away, want 2", d)
+	}
+	// every turn of the period halves the visit counts
+	q := ts.person(t, TemperKeeper, idleGenome, 5, 5)
+	q.Habit.Novelty = 0 // stays put
+	ts.w.Tick = 64 * 3
+	ts.until(64*3+64, nil)
+	home := q.Habit.Visits[0]
+	ts.until(64*3+65, nil)
+	if home != 64 || q.Habit.Visits[0] != 32 {
+		t.Fatalf("visits of the home region: %d at the end of a period, %d one tick later; want 64 and 32", home, q.Habit.Visits[0])
+	}
+	ts.until(64*3+127, nil)
+	if q.Habit.Visits[0] != 94 || q.Habit.Familiarity != 100 {
+		t.Fatalf("after two periods at home: %d visits, place familiarity %d; want 94 and 100", q.Habit.Visits[0], q.Habit.Familiarity)
+	}
+	// the seeker went on, a region at a time
+	regions := 0
+	for _, v := range s.Habit.Visits {
+		if v > 0 {
+			regions++
+		}
+	}
+	if regions < 4 {
+		t.Fatalf("seeker has been in %d regions, want at least 4", regions)
 	}
 }

@@ -945,6 +945,8 @@ func main() {
 	temperHigh := flag.Int("temper-high", 100, "with --temper-mix: strength of a high drive, percent")
 	temperThreshold := flag.Int("temper-threshold", 40, "with --temper-mix: a reflex fires when drive% * signal / 100 exceeds this")
 	temperRelease := flag.Int("temper-release", -1, "with --temper-mix: a reflex in force lasts while drive% * signal / 100 exceeds this (-1 = half the threshold)")
+	temperNear := flag.Int("temper-near", 0, "with --temper-mix: a bin that begins within this many cells of the habitual cell still counts as familiar")
+	temperPlace := flag.Bool("temper-place", false, "with --temper-mix: familiarity is that of the place (ticks recently spent in the current region of an 8x8 map), not of the habit trace")
 	temperWeight := flag.Int("temper-weight", 300, "with --temper-reward: fitness lost per lap at full drive and full mean signal")
 	foodPatch := flag.Int("food-patch", 0, "with --loop: new food falls in one quarter of the map, which changes every K laps (-1 = one quarter that stays, 0 = off)")
 	flag.Parse()
@@ -960,7 +962,7 @@ func main() {
 			*temperRelease = *temperThreshold / 2
 		}
 		temper = &sandbox.TemperConfig{Mix: mix, Reflex: *temperReflex, Reward: *temperReward,
-			Low: *temperLow, High: *temperHigh, Threshold: *temperThreshold, Release: *temperRelease, Weight: *temperWeight}
+			Low: *temperLow, High: *temperHigh, Threshold: *temperThreshold, Release: *temperRelease, Weight: *temperWeight, Near: *temperNear, Place: *temperPlace}
 	}
 
 	var mode sandbox.CrossoverMode

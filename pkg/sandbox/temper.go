@@ -91,6 +91,11 @@ type TemperConfig struct {
 	Threshold int                 // a reflex starts when drive% * signal / 100 exceeds this
 	Release   int                 // ... and, once started, lasts while it exceeds this
 	Weight    int                 // Reward: fitness lost per lap at full drive and full signal
+	Near      int                 // a bin that begins within this many cells of the habitual cell still counts as familiar (0 = that very cell)
+	// Place replaces the familiarity signal by familiarity of place: the
+	// ticks recently spent in the region the person is in (of the 8x8 visit
+	// map, halved at every turn of the period), 100 = a whole period's worth.
+	Place bool
 }
 
 // DefaultTemperConfig returns the settings the report was measured with:
@@ -238,6 +243,13 @@ func (t *Temper) observe(s *Scheduler, npc *NPC) {
 
 	if b != h.bin || now-h.binT >= t.Period/2 {
 		h.enter(t, npc, b, nb, now)
+		if t.Cfg.Place {
+			h.Familiarity = int(h.Visits[r]) * 100 / t.Period
+			if h.Familiarity > 100 {
+				h.Familiarity = 100
+			}
+			h.decide(t)
+		}
 	}
 	h.Thinks++
 	h.SumSurprise += h.Surprise
@@ -284,6 +296,11 @@ func (h *Habit) enter(t *Temper, npc *NPC, b, nb, now int) {
 	}
 
 	// the bin that begins: where I am against where I usually am, then fold
+	if t.Cfg.Place && b < h.bin { // the period turned
+		for i := range h.Visits {
+			h.Visits[i] /= 2
+		}
+	}
 	c := &h.Bins[b]
 	x, y := int16(npc.X), int16(npc.Y)
 	switch {
@@ -295,8 +312,10 @@ func (h *Habit) enter(t *Temper, npc *NPC, b, nb, now int) {
 			c.CellN++
 		}
 	default:
-		match = false
 		d := abs(int(c.X-x)) + abs(int(c.Y-y))
+		if d > t.Cfg.Near {
+			match = false
+		}
 		if d > surpriseMaxDist {
 			d = surpriseMaxDist
 		}
@@ -320,6 +339,13 @@ func (h *Habit) enter(t *Temper, npc *NPC, b, nb, now int) {
 	h.Familiarity = h.fam * 100 / (famPeriods * nb)
 
 	h.bin, h.binT, h.acts, h.facts = b, now, 0, 0
+	if !t.Cfg.Place {
+		h.decide(t)
+	}
+}
+
+// decide sets the reflex for the bin that begins and counts it.
+func (h *Habit) decide(t *Temper) {
 	h.Reflex, h.seekDir = t.decide(h), DirNone
 	switch h.Reflex {
 	case ReflexKeep:
