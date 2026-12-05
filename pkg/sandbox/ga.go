@@ -33,6 +33,8 @@ type GA struct {
 	Archetypes       [][]byte                // handcrafted seed genomes
 	MinedConstraints [NumTokenTypes]uint16   // latest mined constraints (10-type)
 	MinedConstraints8 [8]byte                // latest mined constraints (8-type)
+	ExtraActs        []byte                  // extra action opcodes WFC may render (e.g. act.steal)
+	OnReplace        func(npc *NPC)          // called before a brain is replaced (observer only)
 }
 
 // maxGenome returns the effective max genome size.
@@ -117,6 +119,11 @@ func (ga *GA) Evolve(npcs []*NPC) []*NPC {
 			childGenome = ga.mutate(childGenome)
 		}
 
+		if ga.OnReplace != nil {
+			ga.OnReplace(victim)
+		}
+		victim.BrainSwaps++
+		victim.ItemTag = 0
 		victim.Genome = childGenome
 		victim.Health = 100
 		victim.Energy = 100
@@ -502,7 +509,7 @@ func (ga *GA) WFCGenome(size int) []byte {
 	}
 
 	tokens := wfc.ToTokens()
-	genome := RenderTokens(tokens, ga.Rng)
+	genome := RenderTokens(tokens, ga.Rng, ga.ExtraActs...)
 	return ga.enforceBounds(genome)
 }
 
@@ -539,7 +546,7 @@ func (ga *GA) WFC8Genome(size int) []byte {
 	}
 
 	tokens := wfc.ToTokens8()
-	genome := RenderTokens8(tokens, ga.Rng)
+	genome := RenderTokens8(tokens, ga.Rng, ga.ExtraActs...)
 	return ga.enforceBounds(genome)
 }
 

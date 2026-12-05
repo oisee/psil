@@ -30,6 +30,10 @@ type Scheduler struct {
 	HarvestCount   int               // total harvest actions executed
 	TerraformCount int               // total terraform actions executed
 	KillCount      int               // total NPCs killed by attacks
+	TheftCount     int               // total thefts (only with Theft)
+
+	Theft bool     // enable ActionSteal / act.steal
+	Wit   *Witness // optional observer: memory, witnesses, chronicle (nil = off)
 }
 
 // NewScheduler creates a scheduler for the given world.
@@ -46,6 +50,7 @@ func NewScheduler(w *World, gas int, output io.Writer) *Scheduler {
 // Tick runs one simulation step.
 func (s *Scheduler) Tick() {
 	w := s.World
+	s.Wit.census()
 
 	for _, npc := range w.NPCs {
 		if !npc.Alive() {
@@ -109,6 +114,7 @@ func (s *Scheduler) Tick() {
 				baseTile = TileForge
 			}
 			// Drop held item as a tile (only standard items get dropped)
+			s.Wit.death(npc, npc.Item >= ItemTool && npc.Item <= ItemTreasure && baseTile != TileForge)
 			if npc.Item >= ItemTool && npc.Item <= ItemTreasure && baseTile != TileForge {
 				tileType := byte(TileTool) + npc.Item - ItemTool
 				w.SetTile(npc.X, npc.Y, MakeTile(tileType))
@@ -123,6 +129,7 @@ func (s *Scheduler) Tick() {
 
 	// 5. Resolve bilateral trades
 	s.resolveTrades()
+	s.Wit.flushTrades()
 
 	// 6. Respawn food and items
 	w.RespawnFood()
@@ -154,6 +161,7 @@ func (s *Scheduler) Tick() {
 		npc.Fitness = npc.Age + npc.FoodEaten*10 + npc.Health + npc.Gold*20 + npc.CraftCount*30 + npc.TeachCount*15 - npc.Stress/5
 	}
 
+	s.Wit.endTick()
 	w.Tick++
 }
 
@@ -277,6 +285,7 @@ func (s *Scheduler) think(npc *NPC) {
 	vm.MaxGas = effectiveGas
 	vm.Gas = effectiveGas
 	vm.Output = s.Output
+	vm.StealOp = s.Theft
 
 	// Clear Ring1 slots
 	vm.MemWrite(64+Ring1Move, 0)
@@ -427,11 +436,15 @@ func (s *Scheduler) act(npc *NPC) {
 				if !other.Alive() {
 					s.KillCount++
 				}
+				looted := byte(ItemNone)
 				if !other.Alive() && other.Item != ItemNone && npc.Item == ItemNone {
 					npc.Item = other.Item
 					grantItemModifier(npc, npc.Item)
 					other.Item = ItemNone
+					npc.ItemTag, other.ItemTag = other.ItemTag, 0
+					looted = npc.Item
 				}
+				s.Wit.attack(npc, other, !other.Alive(), looted)
 			}
 		}
 	case ActionShare:
@@ -497,6 +510,17 @@ func (s *Scheduler) act(npc *NPC) {
 				}
 			}
 		}
+	case ActionSteal:
+		if !s.Theft {
+			break
+		}
+		targetID := uint16(vm.MemRead(64 + Ring1Target))
+		if other := w.npcByID[targetID]; other != nil && other != npc && other.Alive() {
+			d := abs(other.X-npc.X) + abs(other.Y-npc.Y)
+			if d <= 1 && npc.Energy >= StealCost {
+				s.steal(npc, other)
+			}
+		}
 	case ActionHarvest:
 		s.harvest(npc)
 	case ActionTerraform:
@@ -523,6 +547,7 @@ func (s *Scheduler) resolveTrades() {
 		removeItemModifier(npcA, npcA.Item)
 		removeItemModifier(npcB, npcB.Item)
 		npcA.Item, npcB.Item = npcB.Item, npcA.Item
+		npcA.ItemTag, npcB.ItemTag = npcB.ItemTag, npcA.ItemTag
 		grantItemModifier(npcA, npcA.Item)
 		grantItemModifier(npcB, npcB.Item)
 		// Scarcity-based gold transfer: value difference flows as gold, plus base reward
@@ -548,6 +573,7 @@ func (s *Scheduler) resolveTrades() {
 			npcB.Stress = 0
 		}
 		s.TradeCount++
+		s.Wit.trade(npcA, npcB)
 		delete(s.tradeIntents, idA)
 		delete(s.tradeIntents, targetA)
 	}
@@ -555,6 +581,43 @@ func (s *Scheduler) resolveTrades() {
 	for k := range s.tradeIntents {
 		delete(s.tradeIntents, k)
 	}
+}
+
+// Theft tuning.
+const (
+	StealCost = 5 // energy the thief spends
+	StealGold = 5 // max gold taken when no item can be taken
+)
+
+// steal takes the victim's item if the thief's hands are free, otherwise up
+// to StealGold of its gold. Nothing to take = nothing happens. No RNG.
+func (s *Scheduler) steal(thief, victim *NPC) {
+	item, gold := byte(ItemNone), 0
+	if victim.Item != ItemNone && thief.Item == ItemNone {
+		item = victim.Item
+		removeItemModifier(victim, item)
+		victim.Item = ItemNone
+		thief.Item = item
+		grantItemModifier(thief, item)
+		thief.ItemTag, victim.ItemTag = victim.ItemTag, 0
+	} else if victim.Gold > 0 {
+		gold = victim.Gold
+		if gold > StealGold {
+			gold = StealGold
+		}
+		victim.Gold -= gold
+		thief.Gold += gold
+		item = ItemGold
+	} else {
+		return
+	}
+	thief.Energy -= StealCost
+	victim.Stress += 10
+	if victim.Stress > 100 {
+		victim.Stress = 100
+	}
+	s.TheftCount++
+	s.Wit.theft(thief, victim, item, gold)
 }
 
 // findNPC returns the NPC with the given ID, or nil.

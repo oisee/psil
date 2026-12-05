@@ -616,7 +616,7 @@ var opsOps = []byte{
 }
 
 // RenderTokens8 converts an 8-type token sequence into concrete bytecode.
-func RenderTokens8(tokens []TokenType8, rng *rand.Rand) []byte {
+func RenderTokens8(tokens []TokenType8, rng *rand.Rand, extraActs ...byte) []byte {
 	// Pass 1: compute byte positions
 	positions := make([]int, len(tokens))
 	pos := 0
@@ -665,6 +665,7 @@ func RenderTokens8(tokens []TokenType8, rng *rand.Rand) []byte {
 					micro.OpActHarvest, micro.OpActTerraform,
 					micro.OpActShare, micro.OpActTrade, micro.OpActCraft,
 				}
+				actOps = append(actOps, extraActs...)
 				out = append(out, actOps[rng.Intn(len(actOps))], 0x00)
 			} else {
 				slot := byte(1)
@@ -683,7 +684,7 @@ func RenderTokens8(tokens []TokenType8, rng *rand.Rand) []byte {
 }
 
 // RenderTokens converts a token sequence into concrete bytecode.
-func RenderTokens(tokens []TokenType, rng *rand.Rand) []byte {
+func RenderTokens(tokens []TokenType, rng *rand.Rand, extraActs ...byte) []byte {
 	// Pass 1: compute byte positions for each token
 	positions := make([]int, len(tokens))
 	pos := 0
@@ -742,6 +743,7 @@ func RenderTokens(tokens []TokenType, rng *rand.Rand) []byte {
 					micro.OpActHarvest, micro.OpActTerraform,
 					micro.OpActShare, micro.OpActTrade, micro.OpActCraft,
 				}
+				actOps = append(actOps, extraActs...)
 				out = append(out, actOps[rng.Intn(len(actOps))], 0x00)
 			} else {
 				out = append(out, micro.OpRing1W, 0x01)
