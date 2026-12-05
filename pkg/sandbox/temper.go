@@ -416,13 +416,19 @@ func (w *World) stepToward(x, y, tx, ty int) int {
 }
 
 // leastVisited returns the open direction whose region, one region width
-// away, the person has spent the least time in. Ties go to the first in an
-// order that depends on the person and the bin, not on chance.
+// away, the person has spent the least time in. Ties go to the direction it
+// last moved in, then to the first in an order that depends on the person,
+// not on chance.
 func (h *Habit) leastVisited(w *World, npc *NPC) int {
 	step := (w.Size + visitSide - 1) / visitSide
 	best, bestN := DirNone, 0
-	for k := 0; k < 4; k++ {
-		dir := (int(npc.ID)+h.bin+k)%4 + 1
+	for k := -1; k < 4; k++ {
+		dir := (int(npc.ID)+k)%4 + 1
+		if k < 0 {
+			if dir = int(npc.LastDir); dir == DirNone {
+				continue
+			}
+		}
 		tx, ty := npc.X+dirDelta[dir][0]*step, npc.Y+dirDelta[dir][1]*step
 		if !w.InBounds(tx, ty) || !w.canStep(npc.X, npc.Y, dir) {
 			continue
